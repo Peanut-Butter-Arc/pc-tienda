@@ -343,9 +343,58 @@ interface LiveBackendContainer {
   ctAdapter: CtConnectAdapter | null;
 }
 
+interface LiveCatalogCacheEntry {
+  rows: StorefrontCatalogProductRow[];
+  dtos: MasterProductDTO[];
+  dropshippingEnabled: boolean;
+  expiresAtMs: number;
+}
+
+const LIVE_CATALOG_CACHE_TTL_MS = 30_000;
+
 const globalForLive = globalThis as unknown as {
   __pcTiendaLiveContainer?: LiveBackendContainer | undefined;
+  __pcTiendaLiveCatalogCache?: LiveCatalogCacheEntry | undefined;
+  __pcTiendaLiveCatalogInFlight?: Promise<LiveCatalogCacheEntry> | undefined;
 };
+
+function invalidateLiveCatalogCache(): void {
+  globalForLive.__pcTiendaLiveCatalogCache = undefined;
+  globalForLive.__pcTiendaLiveCatalogInFlight = undefined;
+}
+
+async function getCachedCatalog(forceRefresh = false): Promise<LiveCatalogCacheEntry> {
+  const cached = globalForLive.__pcTiendaLiveCatalogCache;
+  const now = Date.now();
+  if (!forceRefresh && cached && cached.expiresAtMs > now) {
+    return cached;
+  }
+  if (!forceRefresh && globalForLive.__pcTiendaLiveCatalogInFlight) {
+    return globalForLive.__pcTiendaLiveCatalogInFlight;
+  }
+
+  const fetchPromise = (async () => {
+    const { storefrontRepo } = getLive();
+    const { products, dropshippingEnabled } = await storefrontRepo.listCatalog();
+    const entry: LiveCatalogCacheEntry = {
+      rows: products,
+      dtos: products.map(mapCatalogRowToWebDto),
+      dropshippingEnabled,
+      expiresAtMs: Date.now() + LIVE_CATALOG_CACHE_TTL_MS,
+    };
+    globalForLive.__pcTiendaLiveCatalogCache = entry;
+    return entry;
+  })();
+
+  globalForLive.__pcTiendaLiveCatalogInFlight = fetchPromise;
+  try {
+    return await fetchPromise;
+  } finally {
+    if (globalForLive.__pcTiendaLiveCatalogInFlight === fetchPromise) {
+      globalForLive.__pcTiendaLiveCatalogInFlight = undefined;
+    }
+  }
+}
 
 function createDistributedCacheForWeb(): DistributedCachePort {
   return new InMemoryDistributedCache();
@@ -911,11 +960,10 @@ function assertStaffRole(user: SessionUser): void {
 export const liveBackend = {
   catalog: {
     async list(): Promise<{ products: MasterProductDTO[]; dropshippingEnabled: boolean }> {
-      const { storefrontRepo } = getLive();
-      const { products, dropshippingEnabled } = await storefrontRepo.listCatalog();
+      const cached = await getCachedCatalog();
       return {
-        products: products.map(mapCatalogRowToWebDto),
-        dropshippingEnabled,
+        products: cached.dtos,
+        dropshippingEnabled: cached.dropshippingEnabled,
       };
     },
     async getBySlug(slug: string): Promise<MasterProductDTO | null> {
@@ -934,8 +982,7 @@ export const liveBackend = {
       components: MasterProductDTO[];
       estimatedSubtotalCents: MoneyCents;
     }> {
-      const { storefrontRepo } = getLive();
-      const { products } = await storefrontRepo.listCatalog();
+      const { rows: products } = await getCachedCatalog();
       const selectedRows = products.filter(
         (p) => componentIds.includes(p.id) && p.category !== 'SERVICE',
       );
@@ -988,8 +1035,7 @@ export const liveBackend = {
       shippingAddress: AddressDTO,
       includeAssembly = false,
     ): Promise<SplitOrderPlanDTO> {
-      const { storefrontRepo } = getLive();
-      const { products, dropshippingEnabled } = await storefrontRepo.listCatalog();
+      const { rows: products, dropshippingEnabled } = await getCachedCatalog();
       return computeSplitPlanFromProducts(
         products,
         items,
@@ -1006,7 +1052,7 @@ export const liveBackend = {
     ): Promise<PreparedCheckoutDTO> {
       const live = getLive();
       const customerId = ensureUuid(user.userId);
-      const { products, dropshippingEnabled } = await live.storefrontRepo.listCatalog();
+      const { rows: products, dropshippingEnabled } = await getCachedCatalog(true);
 
       if (req.isPcBuild) {
         const validation = await liveBackend.pcBuilder.validate(
@@ -1752,6 +1798,7 @@ export const liveBackend = {
         ensureUuid(correlationId),
       );
       await live.queueModule.killSwitch.invalidateCache();
+      invalidateLiveCatalogCache();
       return res;
     },
 
@@ -1770,6 +1817,7 @@ export const liveBackend = {
         staff.appMetadata.role,
         ensureUuid(correlationId),
       );
+      invalidateLiveCatalogCache();
       await live.realtimeSignal.emitCoalescedCatalogAvailabilityChanges([
         {
           masterProductId: updated.id,
@@ -2103,13 +2151,22 @@ export async function syncCtCatalogFromEnv(): Promise<
     return { configured: false, missingVars, syncReport: null };
   }
 
-  const dbPool = globalForLive.__pcTiendaLiveContainer?.db;
+  const dbPool =
+    process.env.SANDBOX_MODE === 'false' && process.env.DATABASE_URL?.trim()
+      ? getLive().db
+      : globalForLive.__pcTiendaLiveContainer?.db;
+  const snapshotFilePath =
+    process.env.VERCEL === '1'
+      ? undefined
+      : resolveCtCatalogSnapshotPath();
+
   const syncReport = await syncFullCtCatalog({
     env: process.env,
     db: dbPool,
-    snapshotFilePath: resolveCtCatalogSnapshotPath(),
+    snapshotFilePath,
   });
 
+  invalidateLiveCatalogCache();
   refreshSandboxCtCatalogFromSnapshot();
 
   return {
