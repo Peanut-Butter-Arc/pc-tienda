@@ -1,0 +1,38 @@
+{
+  "name": "@pc-tienda/dropshipping",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "test:contracts": "vitest run src/adapters/ct-online/ct.adapter.test.ts",
+    "ct:smoke": "node dist/cli/ct-smoke.js",
+    "ct:sync": "node dist/cli/ct-sync.js"
+  },
+  "dependencies": {
+    "@repo/db": "workspace:*",
+    "undici": "^7.5.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

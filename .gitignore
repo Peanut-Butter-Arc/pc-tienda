@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & Cache
+dist/
+build/
+.next/
+.turbo/
+.vercel/
+*.tsbuildinfo
+
+# Coverage & Test artifacts
+coverage/
+
+# Environment files & local runtime data
+.env
+.env.*
+!.env.example
+apps/web/.env*
+apps/web/.sandbox-data/
+*.pem
+*.key
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+!.vscode/extensions.json

@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+.turbo/
+.next/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+apps/web/.env*
+apps/web/.sandbox-data/
+packages/*/.turbo/
+*.tsbuildinfo
+*.log
