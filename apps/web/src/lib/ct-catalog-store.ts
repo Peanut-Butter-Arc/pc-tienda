@@ -66,7 +66,7 @@ export function loadRealCtSnapshotProducts(): {
   products: MasterProductDTO[];
 } {
   const filePath = resolveCtCatalogSnapshotPath();
-  if (!fs.existsSync(filePath)) {
+  if (!fs.existsSync(/*turbopackIgnore: true*/ filePath)) {
     return {
       hasSnapshot: false,
       syncedAtIso: null,
@@ -77,7 +77,7 @@ export function loadRealCtSnapshotProducts(): {
   }
 
   try {
-    const stat = fs.statSync(filePath);
+    const stat = fs.statSync(/*turbopackIgnore: true*/ filePath);
     const cached = globalForCtSnap.__pcTiendaCtSnapshotCache;
     if (cached && cached.filePath === filePath && cached.mtimeMs === stat.mtimeMs) {
       return {
@@ -89,7 +89,7 @@ export function loadRealCtSnapshotProducts(): {
       };
     }
 
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as CtCatalogSnapshotFile;
+    const raw = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ filePath, 'utf8')) as CtCatalogSnapshotFile;
     if (!raw || !Array.isArray(raw.products)) {
       return {
         hasSnapshot: false,

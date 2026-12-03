@@ -2,7 +2,7 @@
   "name": "pc-tienda-y-reparacion",
   "private": true,
   "description": "Plataforma híbrida de dropshipping tecnológico, inventario local, armado de PCs y taller de reparaciones",
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@10.28.2",
   "engines": {
     "node": ">=24.0.0",
     "pnpm": ">=10.0.0"
