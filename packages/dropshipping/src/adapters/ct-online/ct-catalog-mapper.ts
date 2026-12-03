@@ -518,8 +518,9 @@ export function mapCtFtpCatalogProducts(
   const usedSlugs = new Set<string>();
   const usedBrandMpn = new Set<string>();
   const mappedList: MappedCtCatalogProduct[] = [];
+  const sortedRawProducts = [...rawProducts].sort((a, b) => a.clave.localeCompare(b.clave));
 
-  for (const raw of rawProducts) {
+  for (const raw of sortedRawProducts) {
     if (raw.activo === 0 || raw.precio <= 0) {
       continue;
     }

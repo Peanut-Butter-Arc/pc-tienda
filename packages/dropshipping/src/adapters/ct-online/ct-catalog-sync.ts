@@ -117,11 +117,53 @@ async function upsertCatalogIntoPostgres(
      WHERE code = 'CVA_BACKUP'`,
   );
 
+  const existingRes = await db.query<{
+    id: string;
+    brand: string;
+    mpn: string;
+    slug: string;
+  }>(
+    `SELECT id::text AS id, UPPER(brand) AS brand, UPPER(mpn) AS mpn, slug
+     FROM public.master_products`,
+  );
+  const existingIdByBrandMpn = new Map<string, string>();
+  const existingIdBySlug = new Map<string, string>();
+  for (const row of existingRes.rows) {
+    existingIdByBrandMpn.set(`${row.brand}::${row.mpn}`, row.id);
+    existingIdBySlug.set(row.slug, row.id);
+  }
+
   const BATCH_SIZE = 200;
   let savedCount = 0;
 
   for (let i = 0; i < products.length; i += BATCH_SIZE) {
-    const batch = products.slice(i, i + BATCH_SIZE);
+    const batch = products.slice(i, i + BATCH_SIZE).map((p) => {
+      const upperBrand = p.brand.toUpperCase();
+      let safeMpn = p.mpn;
+      let bmKey = `${upperBrand}::${safeMpn.toUpperCase()}`;
+      const ownerOfBm = existingIdByBrandMpn.get(bmKey);
+      if (ownerOfBm && ownerOfBm !== p.id) {
+        safeMpn = `${p.mpn}-${p.ctSku}`;
+        bmKey = `${upperBrand}::${safeMpn.toUpperCase()}`;
+        const secondOwner = existingIdByBrandMpn.get(bmKey);
+        if (secondOwner && secondOwner !== p.id) {
+          safeMpn = `${p.ctSku}-${p.id.slice(0, 6)}`;
+          bmKey = `${upperBrand}::${safeMpn.toUpperCase()}`;
+        }
+      }
+      existingIdByBrandMpn.set(bmKey, p.id);
+
+      let safeSlug = p.slug;
+      const ownerOfSlug = existingIdBySlug.get(safeSlug);
+      if (ownerOfSlug && ownerOfSlug !== p.id) {
+        safeSlug = `${p.slug}-${p.id.slice(0, 6)}`;
+      }
+      existingIdBySlug.set(safeSlug, p.id);
+
+      return safeMpn === p.mpn && safeSlug === p.slug
+        ? p
+        : { ...p, mpn: safeMpn, slug: safeSlug };
+    });
 
     const masterRows = batch.map((p) => ({
       id: p.id,
@@ -283,6 +325,31 @@ async function upsertCatalogIntoPostgres(
     }
 
     savedCount += batch.length;
+  }
+
+  // Cualquier SKU que dejó de aparecer en el JSON de CT (sin existencia actual) pasa a OUT_OF_STOCK
+  const syncedIds = products.map((p) => p.id);
+  if (syncedIds.length > 0) {
+    await db.query(
+      `UPDATE public.master_products
+       SET dropship_available_qty = 0,
+           is_sellable = false,
+           updated_at = pg_catalog.now()
+       WHERE category <> 'SERVICE'
+         AND id <> ALL($1::uuid[])
+         AND (is_sellable = true OR dropship_available_qty > 0)`,
+      [syncedIds],
+    );
+    await db.query(
+      `UPDATE public.supplier_offers
+       SET raw_stock = 0,
+           is_sellable = false,
+           last_synced_at = pg_catalog.now()
+       WHERE supplier_id = $1::uuid
+         AND master_product_id <> ALL($2::uuid[])
+         AND (is_sellable = true OR raw_stock > 0)`,
+      [ctSupplierUuid, syncedIds],
+    );
   }
 
   return savedCount;
